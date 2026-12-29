@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
-import android.graphics.Rect
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.LruCache
@@ -114,14 +113,13 @@ object Images {
         val y = (crop[1] * bitmap.height).roundToInt().coerceIn(0, bitmap.height - 1)
         val cw = (crop[2] * bitmap.width).roundToInt().coerceIn(1, bitmap.width - x)
         val ch = (crop[3] * bitmap.height).roundToInt().coerceIn(1, bitmap.height - y)
-        // For the home screen, keep extra width on both sides of the framed area
-        // so the wallpaper can still slide when swiping between home pages.
-        // The framed area goes in as the visible crop hint.
+        // For the home screen, keep equal extra width on both sides of the framed
+        // area so the wallpaper can slide between home pages. No crop hint: Android
+        // treats a hint as a hard crop and drops the sides. With equal sides the
+        // framed area stays centered.
         val homeToo = which and WallpaperManager.FLAG_SYSTEM != 0
-        val left = if (homeToo) max(0, x - cw / 2) else x
-        val right = if (homeToo) min(bitmap.width, x + cw + cw / 2) else x + cw
-        val region = Bitmap.createBitmap(bitmap, left, y, right - left, ch)
-        val hint = Rect(x - left, 0, x - left + cw, ch)
-        WallpaperManager.getInstance(context).setBitmap(region, hint, true, which)
+        val side = if (homeToo) minOf(cw / 2, x, bitmap.width - (x + cw)) else 0
+        val region = Bitmap.createBitmap(bitmap, x - side, y, cw + 2 * side, ch)
+        WallpaperManager.getInstance(context).setBitmap(region, null, true, which)
     }
 }

@@ -86,7 +86,12 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (Uri) -> Unit) {
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "More options")
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
                             DropdownMenuItem(
                                 text = { Text("Change folder") },
                                 onClick = { menuOpen = false; picker.launch(folder) },
