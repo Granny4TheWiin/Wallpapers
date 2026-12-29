@@ -113,13 +113,17 @@ object Images {
         val y = (crop[1] * bitmap.height).roundToInt().coerceIn(0, bitmap.height - 1)
         val cw = (crop[2] * bitmap.width).roundToInt().coerceIn(1, bitmap.width - x)
         val ch = (crop[3] * bitmap.height).roundToInt().coerceIn(1, bitmap.height - y)
-        // For the home screen, keep equal extra width on both sides of the framed
-        // area so the wallpaper can slide between home pages. No crop hint: Android
-        // treats a hint as a hard crop and drops the sides. With equal sides the
-        // framed area stays centered.
-        val homeToo = which and WallpaperManager.FLAG_SYSTEM != 0
-        val side = if (homeToo) minOf(cw / 2, x, bitmap.width - (x + cw)) else 0
-        val region = Bitmap.createBitmap(bitmap, x - side, y, cw + 2 * side, ch)
-        WallpaperManager.getInstance(context).setBitmap(region, null, true, which)
+        val wm = WallpaperManager.getInstance(context)
+        // Lock screen: exactly the framed area.
+        if (which and WallpaperManager.FLAG_LOCK != 0) {
+            wm.setBitmap(Bitmap.createBitmap(bitmap, x, y, cw, ch), null, true, WallpaperManager.FLAG_LOCK)
+        }
+        // Home screen: the launcher shows the left edge on the first page and slides
+        // right on later pages, so the framed area starts the image and the extra width
+        // goes only to its right. No crop hint: Android treats a hint as a hard crop.
+        if (which and WallpaperManager.FLAG_SYSTEM != 0) {
+            val extra = minOf(cw, bitmap.width - (x + cw))
+            wm.setBitmap(Bitmap.createBitmap(bitmap, x, y, cw + extra, ch), null, true, WallpaperManager.FLAG_SYSTEM)
+        }
     }
 }

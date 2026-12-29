@@ -2,6 +2,12 @@ package app.mywallpapers
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -29,18 +35,27 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 var selected by rememberSaveable { mutableStateOf<String?>(null) }
 
-                if (selected == null) {
+                // The gallery stays composed under the preview, so its scroll
+                // position and loaded images survive going back.
+                Box(Modifier.fillMaxSize()) {
                     GalleryScreen(
                         onBack = { finish() },
                         onOpen = { selected = it.toString() },
                     )
-                } else {
-                    BackHandler { selected = null }
-                    PreviewScreen(
-                        image = Uri.parse(selected),
-                        onBack = { selected = null },
-                        onDone = { finish() },
-                    )
+                    selected?.let { uri ->
+                        BackHandler { selected = null }
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clickable(remember { MutableInteractionSource() }, indication = null) {},
+                        ) {
+                            PreviewScreen(
+                                image = Uri.parse(uri),
+                                onBack = { selected = null },
+                                onDone = { finish() },
+                            )
+                        }
+                    }
                 }
             }
         }
