@@ -2,7 +2,12 @@ package app.mywallpapers
 
 import android.app.WallpaperManager
 import android.graphics.Bitmap
-import android.net.Uri
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,28 +52,54 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val MAX_ZOOM = 5f
 
-/** Full-screen preview: drag and pinch to frame the image, then set it. */
+/** What the preview shows, and its size in pixels. */
+private sealed class Content(val width: Int, val height: Int) {
+    class Still(val bitmap: Bitmap) : Content(bitmap.width, bitmap.height)
+    class Video(width: Int, height: Int) : Content(width, height)
+    class Gif(val drawable: Drawable) :
+        Content(drawable.intrinsicWidth.coerceAtLeast(1), drawable.intrinsicHeight.coerceAtLeast(1))
+}
+
+/**
+ * Full-screen preview: drag and pinch to frame the picture, then set it.
+ * Videos and GIFs play while framing and go on to the system's live wallpaper preview.
+ */
 @Composable
-fun PreviewScreen(image: Uri, onBack: () -> Unit, onDone: () -> Unit) {
+fun PreviewScreen(item: Item, onBack: () -> Unit, onDone: () -> Unit, onSetLive: (FloatArray) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val bitmap by produceState<Bitmap?>(null, image) {
+    val content by produceState<Content?>(null, item.uri) {
         val (sw, sh) = Images.screenSize(context)
-        // Twice the screen so zooming in stays sharp.
-        value = runCatching { Images.decodeCovering(context, image, sw * 2, sh * 2) }.getOrNull()
+        value = runCatching {
+            when (item.kind) {
+                // Twice the screen so zooming in stays sharp.
+                Kind.STILL -> Content.Still(Images.decodeCovering(context, item.uri, sw * 2, sh * 2))
+                Kind.VIDEO -> withContext(Dispatchers.IO) {
+                    val (w, h) = Live.videoSize(context, item.uri)!!
+                    Content.Video(w, h)
+                }
+                Kind.GIF -> withContext(Dispatchers.IO) {
+                    Content.Gif(ImageDecoder.decodeDrawable(ImageDecoder.createSource(context.contentResolver, item.uri)))
+                }
+            }
+        }.getOrNull()
     }
 
     var view by remember { mutableStateOf(IntSize.Zero) }
     var zoom by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf<Offset?>(null) } // image top-left inside the view
+    var offset by remember { mutableStateOf<Offset?>(null) } // picture top-left inside the view
     var choosing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var cropFractions: () -> FloatArray = { floatArrayOf(0f, 0f, 1f, 1f) }
 
     Box(
         Modifier
@@ -76,10 +107,10 @@ fun PreviewScreen(image: Uri, onBack: () -> Unit, onDone: () -> Unit) {
             .background(Color.Black)
             .onSizeChanged { view = it },
     ) {
-        val bmp = bitmap
-        if (bmp != null && view != IntSize.Zero) {
-            val base = max(view.width.toFloat() / bmp.width, view.height.toFloat() / bmp.height)
-            fun drawn(z: Float) = Offset(bmp.width * base * z, bmp.height * base * z)
+        val c = content
+        if (c != null && view != IntSize.Zero) {
+            val base = max(view.width.toFloat() / c.width, view.height.toFloat() / c.height)
+            fun drawn(z: Float) = Offset(c.width * base * z, c.height * base * z)
             fun clamp(o: Offset, z: Float): Offset {
                 val d = drawn(z)
                 return Offset(
@@ -89,12 +120,49 @@ fun PreviewScreen(image: Uri, onBack: () -> Unit, onDone: () -> Unit) {
             }
             val start = drawn(1f)
             val current = offset ?: Offset((view.width - start.x) / 2, (view.height - start.y) / 2)
-            val picture = remember(bmp) { bmp.asImageBitmap() }
+            val d = drawn(zoom)
 
-            Canvas(
+            when (c) {
+                is Content.Still -> {
+                    val picture = remember(c) { c.bitmap.asImageBitmap() }
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawImage(
+                            picture,
+                            dstOffset = IntOffset(current.x.roundToInt(), current.y.roundToInt()),
+                            dstSize = IntSize(d.x.roundToInt(), d.y.roundToInt()),
+                        )
+                    }
+                }
+                is Content.Video -> PreviewVideo(item.uri, Matrix().apply {
+                    // The video fills the view by default; scale and move it to the framed spot.
+                    setScale(d.x / view.width, d.y / view.height)
+                    postTranslate(current.x, current.y)
+                })
+                is Content.Gif -> AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.MATRIX
+                            (c.drawable as? AnimatedImageDrawable)?.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                            setImageDrawable(c.drawable)
+                            (c.drawable as? Animatable)?.start()
+                        }
+                    },
+                    update = {
+                        it.imageMatrix = Matrix().apply {
+                            setScale(d.x / c.width, d.y / c.height)
+                            postTranslate(current.x, current.y)
+                        }
+                    },
+                    onRelease = { (c.drawable as? Animatable)?.stop() },
+                )
+            }
+
+            // Gestures sit on top so they work the same over videos and GIFs.
+            Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(bmp, view) {
+                    .pointerInput(c, view) {
                         detectTransformGestures { centroid, pan, gestureZoom, _ ->
                             val o = offset ?: current
                             val z = (zoom * gestureZoom).coerceIn(1f, MAX_ZOOM)
@@ -104,21 +172,13 @@ fun PreviewScreen(image: Uri, onBack: () -> Unit, onDone: () -> Unit) {
                             offset = clamp(moved, z)
                         }
                     }
-                    .pointerInput(bmp, view) {
+                    .pointerInput(c, view) {
                         detectTapGestures(onDoubleTap = { zoom = 1f; offset = null })
                     },
-            ) {
-                val d = drawn(zoom)
-                drawImage(
-                    picture,
-                    dstOffset = IntOffset(current.x.roundToInt(), current.y.roundToInt()),
-                    dstSize = IntSize(d.x.roundToInt(), d.y.roundToInt()),
-                )
-            }
+            )
 
-            fun cropFractions(): FloatArray {
-                val d = drawn(zoom)
-                return floatArrayOf(
+            cropFractions = {
+                floatArrayOf(
                     -current.x / d.x, -current.y / d.y,
                     view.width / d.x, view.height / d.y,
                 )
@@ -146,7 +206,7 @@ fun PreviewScreen(image: Uri, onBack: () -> Unit, onDone: () -> Unit) {
                                             val crop = cropFractions()
                                             scope.launch {
                                                 val ok = runCatching {
-                                                    Images.setWallpaper(context, image, crop, which)
+                                                    Images.setWallpaper(context, item.uri, crop, which)
                                                 }.isSuccess
                                                 saving = false
                                                 Toast.makeText(
@@ -181,8 +241,8 @@ fun PreviewScreen(image: Uri, onBack: () -> Unit, onDone: () -> Unit) {
         }
 
         Button(
-            onClick = { choosing = true },
-            enabled = bitmap != null && !saving,
+            onClick = { if (item.live) onSetLive(cropFractions()) else choosing = true },
+            enabled = content != null && !saving,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()

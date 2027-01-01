@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.LruCache
@@ -15,6 +16,12 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+enum class Kind { STILL, VIDEO, GIF }
+
+class Item(val uri: Uri, val kind: Kind) {
+    val live get() = kind != Kind.STILL
+}
 
 /** The folder the user picked, kept with a persisted read grant. */
 object Folder {
@@ -38,8 +45,8 @@ object Folder {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, tree.toString()).apply()
     }
 
-    /** Images directly inside the folder, sorted by name. */
-    suspend fun images(context: Context, tree: Uri): List<Uri> = withContext(Dispatchers.IO) {
+    /** Images, GIFs and videos directly inside the folder, sorted by name. */
+    suspend fun images(context: Context, tree: Uri): List<Item> = withContext(Dispatchers.IO) {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(
             tree, DocumentsContract.getTreeDocumentId(tree),
         )
@@ -48,12 +55,18 @@ object Folder {
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
         )
-        val found = mutableListOf<Pair<String, Uri>>()
+        val found = mutableListOf<Pair<String, Item>>()
         context.contentResolver.query(children, projection, null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val mime = c.getString(1) ?: continue
-                if (!mime.startsWith("image/")) continue
-                found += (c.getString(2) ?: "") to DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+                val kind = when {
+                    mime == "image/gif" -> Kind.GIF
+                    mime.startsWith("image/") -> Kind.STILL
+                    mime.startsWith("video/") -> Kind.VIDEO
+                    else -> continue
+                }
+                val uri = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+                found += (c.getString(2) ?: "") to Item(uri, kind)
             }
         }
         found.sortedBy { it.first.lowercase() }.map { it.second }
@@ -81,11 +94,24 @@ object Images {
             }
         }
 
-    suspend fun thumbnail(context: Context, uri: Uri, width: Int, height: Int): Bitmap? {
-        thumbs.get(uri)?.let { return it }
-        return runCatching { decodeCovering(context, uri, width, height) }.getOrNull()
-            ?.also { thumbs.put(uri, it) }
+    suspend fun thumbnail(context: Context, item: Item, width: Int, height: Int): Bitmap? {
+        thumbs.get(item.uri)?.let { return it }
+        return runCatching {
+            if (item.kind == Kind.VIDEO) videoFrame(context, item.uri, width, height)
+            else decodeCovering(context, item.uri, width, height)
+        }.getOrNull()?.also { thumbs.put(item.uri, it) }
     }
+
+    private suspend fun videoFrame(context: Context, uri: Uri, width: Int, height: Int): Bitmap? =
+        withContext(Dispatchers.IO) {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(context, uri)
+                r.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, width * 2, height * 2)
+            } finally {
+                r.release()
+            }
+        }
 
     /**
      * Crops [uri] to the given fractions of the image (left, top, width, height)

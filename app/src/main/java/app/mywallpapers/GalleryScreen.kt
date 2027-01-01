@@ -1,6 +1,5 @@
 package app.mywallpapers
 
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -17,11 +16,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,10 +56,10 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GalleryScreen(onBack: () -> Unit, onOpen: (Uri) -> Unit) {
+fun GalleryScreen(animate: Boolean, onBack: () -> Unit, onOpen: (Item) -> Unit) {
     val context = LocalContext.current
     var folder by remember { mutableStateOf(Folder.get(context)) }
-    var images by remember { mutableStateOf<List<Uri>?>(null) }
+    var images by remember { mutableStateOf<List<Item>?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
@@ -114,13 +118,18 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (Uri) -> Unit) {
             list == null -> Unit
             list.isEmpty() -> Message(
                 padding,
-                "This folder has no images.",
+                "This folder has no images or videos.",
                 button = "Change folder",
                 onClick = { picker.launch(folder) },
             )
             else -> {
                 val (sw, sh) = remember { Images.screenSize(context) }
+                val gridState = rememberLazyGridState()
+                // New grid videos start as soon as scrolling stops, so opening
+                // players never competes with a fling.
+                val settled = !gridState.isScrollInProgress
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(
                         start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp,
@@ -129,8 +138,8 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (Uri) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(list, key = { it.toString() }) { uri ->
-                        Thumbnail(uri, sw.toFloat() / sh, onClick = { onOpen(uri) })
+                    items(list, key = { it.uri.toString() }) { item ->
+                        Thumbnail(item, sw.toFloat() / sh, animate, settled, onClick = { onOpen(item) })
                     }
                 }
             }
@@ -139,10 +148,10 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (Uri) -> Unit) {
 }
 
 @Composable
-private fun Thumbnail(uri: Uri, aspect: Float, onClick: () -> Unit) {
+private fun Thumbnail(item: Item, aspect: Float, animate: Boolean, settled: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
-    val bitmap by produceState<android.graphics.Bitmap?>(null, uri) {
-        value = Images.thumbnail(context, uri, 360, (360 / aspect).toInt())
+    val bitmap by produceState<android.graphics.Bitmap?>(null, item.uri) {
+        value = Images.thumbnail(context, item, 360, (360 / aspect).toInt())
     }
     Box(
         Modifier
@@ -157,6 +166,25 @@ private fun Thumbnail(uri: Uri, aspect: Float, onClick: () -> Unit) {
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // Videos and GIFs play in place over their still frame.
+        if (animate) when (item.kind) {
+            Kind.VIDEO -> GridVideo(item.uri, canStart = settled, modifier = Modifier.fillMaxSize())
+            Kind.GIF -> GridGif(item.uri, 360, (360 / aspect).toInt(), Modifier.fillMaxSize())
+            Kind.STILL -> Unit
+        }
+        if (item.live) {
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = "Live wallpaper",
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                    .padding(2.dp)
+                    .size(18.dp),
             )
         }
     }

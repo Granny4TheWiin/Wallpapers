@@ -20,5 +20,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Plays videos and GIFs picked in the gallery as a live wallpaper. -->
+        <service
+            android:name=".LiveWallpaperService"
+            android:label="@string/live_name"
+            android:icon="@drawable/ic_collection_tile"
+            android:permission="android.permission.BIND_WALLPAPER"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/live_wallpaper" />
+        </service>
     </application>
 </manifest>

@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Wallpapers</string>
+    <string name="live_name">Video wallpaper</string>
+    <string name="live_description">Plays a video or GIF from your Wallpapers folder.</string>
 </resources>
